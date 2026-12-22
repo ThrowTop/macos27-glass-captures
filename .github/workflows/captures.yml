@@ -1,0 +1,25 @@
+name: macOS 27 glass captures
+on:
+  workflow_dispatch:
+    inputs:
+      scenarios:
+        description: "unused"
+        required: false
+        default: all
+jobs:
+  capture:
+    runs-on: xcode-27
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and capture
+        run: bash scripts/run.sh
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: color-panel
+          path: out/
+          retention-days: 30
