@@ -75,18 +75,31 @@ func save(_ i: CGImage, _ name: String) {
     // Display pixels round one window, 40 pt margin.
     func shot(_ w: NSWindow, _ name: String) async {
         let s = NSScreen.screens[0]
-        do {
-            let c = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-            guard let d = c.displays.first(where: { $0.displayID == CGMainDisplayID() }) else { log("no display"); return }
-            let k = s.backingScaleFactor
-            let cfg = SCStreamConfiguration()
-            var r = CGRect(x: w.frame.minX - 40, y: s.frame.maxY - w.frame.maxY - 40, width: w.frame.width + 80, height: w.frame.height + 80)
-            r = r.intersection(CGRect(origin: .zero, size: s.frame.size))
-            cfg.sourceRect = r; cfg.width = Int(r.width * k); cfg.height = Int(r.height * k); cfg.showsCursor = false
-            cfg.colorSpaceName = CGColorSpace.sRGB
-            save(try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: d, excludingWindows: []), configuration: cfg), name)
-        } catch { log("capture \(name): \(error)") }
+        var r = CGRect(x: w.frame.minX - 40, y: s.frame.maxY - w.frame.maxY - 20, width: w.frame.width + 80, height: w.frame.height + 60)
+        r = r.intersection(CGRect(origin: .zero, size: s.frame.size))
+        let png = out.appendingPathComponent("\(ap)-1x-\(name).png").path
+        let req = out.appendingPathComponent("request.txt")
+        // The runner's shell takes the picture (scripts/run.sh), so this app is never asked for permission.
+        try? "\(Int(r.minX)),\(Int(r.minY)),\(Int(r.width)),\(Int(r.height))|\(png)\n".write(to: req, atomically: true, encoding: .utf8)
+        for _ in 0..<60 { await wait(50); if !FileManager.default.fileExists(atPath: req.path) { break } }
         log("shot \(name) scale=\(s.backingScaleFactor) frame=\(w.frame) visible=\(w.isVisible) key=\(w.isKeyWindow) main=\(w.isMainWindow) active=\(NSApp.isActive)")
+    }
+    // A layer's own drawing at 4x; the runner's display has no Retina mode.
+    func big(_ v: NSView, _ name: String) {
+        let k: CGFloat = 4, m: CGFloat = 4, n = v.bounds.size
+        guard let l = v.layer, let c = CGContext(data: nil, width: Int((n.width + 2 * m) * k), height: Int((n.height + 2 * m) * k), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { log("no layer \(name)"); return }
+        func scale(_ x: CALayer) { x.contentsScale = k; x.setNeedsDisplay(); x.sublayers?.forEach(scale) }
+        scale(l); CATransaction.flush()
+        c.scaleBy(x: k, y: k); c.translateBy(x: m, y: m)
+        if l.contentsAreFlipped() { c.translateBy(x: 0, y: n.height); c.scaleBy(x: 1, y: -1) }
+        l.render(in: c); if let i = c.makeImage() { save(i, "4x-" + name) }
+    }
+    func layers(_ l: CALayer, _ d: Int, _ s: inout String) {
+        s += String(repeating: "  ", count: d) + "\(type(of: l)) f=\(l.frame) b=\(l.bounds) r=\(l.cornerRadius) o=\(l.opacity) bw=\(l.borderWidth) bg=\(l.backgroundColor.map { hex(NSColor(cgColor: $0)) } ?? "-") bc=\(l.borderWidth > 0 ? hex(l.borderColor.flatMap { NSColor(cgColor: $0) }) : "-") sh=\(l.shadowOpacity)/\(l.shadowRadius)/\(l.shadowOffset)"
+        if let g = l as? CAGradientLayer { s += " grad=\((g.colors ?? []).map { hex(NSColor(cgColor: $0 as! CGColor)) }) loc=\(g.locations ?? []) \(g.startPoint)-\(g.endPoint)" }
+        if let g = l as? CAShapeLayer { s += " path=\(g.path?.boundingBox ?? .zero) fill=\(g.fillColor.map { hex(NSColor(cgColor: $0)) } ?? "-") stroke=\(g.strokeColor.map { hex(NSColor(cgColor: $0)) } ?? "-") lw=\(g.lineWidth)" }
+        if l.mask != nil { s += " MASK" }; s += "\n"
+        l.sublayers?.forEach { layers($0, d + 1, &s) }
     }
     func mouse(_ t: NSEvent.EventType, _ p: NSPoint, _ w: NSWindow, _ flags: NSEvent.ModifierFlags = []) {
         if let e = NSEvent.mouseEvent(with: t, location: p, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: t == .leftMouseUp ? 0 : 1) { NSApp.postEvent(e, atStart: false) }
@@ -95,6 +108,7 @@ func save(_ i: CGImage, _ name: String) {
         let p = v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)
         mouse(.leftMouseDown, p, v.window!); await wait(60); mouse(.leftMouseUp, p, v.window!); await wait(700)
     }
+    func refocus() async { if !NSApp.isActive { log("app was not active"); NSApp.activate(ignoringOtherApps: true); await wait(300) } }
     func state(_ p: NSColorPanel, _ s: String) { log("\(s): color=\(hex(p.color)) showsAlpha=\(p.showsAlpha) visible=\(p.isVisible) frame=\(p.frame) wells=\(wells(win.contentView!).map { $0.isActive }) writes=\(model.writes) a=\(model.a) b=\(model.b) c=\(model.c)") }
 
     func run() async {
@@ -108,11 +122,11 @@ func save(_ i: CGImage, _ name: String) {
         NSApp.setActivationPolicy(.regular)
         NSApp.appearance = NSAppearance(named: ap == "dark" ? .darkAqua : .aqua)
         let top = NSScreen.screens[0].frame.maxY
-        stripes = NSWindow(contentRect: NSRect(x: 380, y: top - 720, width: 520, height: 660), styleMask: .borderless, backing: .buffered, defer: false)
+        stripes = NSWindow(contentRect: NSRect(x: 640, y: top - 740, width: 384, height: 710), styleMask: .borderless, backing: .buffered, defer: false)
         stripes.backgroundColor = ap == "dark" ? NSColor(white: 0.12, alpha: 1) : NSColor(white: 0.96, alpha: 1)
         stripes.isReleasedWhenClosed = false
         stripes.orderFront(nil)
-        win = NSWindow(contentRect: NSRect(x: 60, y: top - 400, width: 260, height: 220), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        win = NSWindow(contentRect: NSRect(x: 50, y: top - 400, width: 260, height: 220), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         win.isReleasedWhenClosed = false
         win.contentView = NSHostingView(rootView: Content()); win.title = "Wells"
         NSApp.activate(ignoringOtherApps: true); win.makeKeyAndOrderFront(nil)
@@ -127,13 +141,13 @@ func save(_ i: CGImage, _ name: String) {
         if !p.isVisible { log("click did not open; activating"); w[0].activate(true); await wait(600) }
         log("default frame=\(p.frame)")
         await wait(400)
-        p.setFrameTopLeftPoint(NSPoint(x: 480, y: top - 90))
+        p.setFrameTopLeftPoint(NSPoint(x: 700, y: top - 60))
         await wait(400)
         state(p, "opened A")
         log("panel title='\(p.title)' mode=\(p.mode.rawValue) style=\(p.styleMask.rawValue) level=\(p.level.rawValue) min=\(p.minSize) max=\(p.maxSize) cmin=\(p.contentMinSize) cmax=\(p.contentMaxSize) hides=\(p.hidesOnDeactivate) floating=\(p.isFloatingPanel) keyIfNeeded=\(p.becomesKeyOnlyIfNeeded) movableBG=\(p.isMovableByWindowBackground) toolbar=\(p.toolbar?.items.map { "\($0.itemIdentifier.rawValue)|\($0.label)" } ?? []) tstyle=\(p.toolbarStyle.rawValue) titleVis=\(p.titleVisibility.rawValue) opaque=\(p.isOpaque) bg=\(p.backgroundColor!)")
         var d = ""; dump(p.contentView!.superview!, 0, &d)
         try? d.write(to: out.appendingPathComponent("tree-\(ap)-\(wantScale)x-wheel-alpha.txt"), atomically: true, encoding: .utf8)
-        await shot(p, "wheel-alpha-mainkey"); await shot(win, "wells-active0")
+        await refocus(); await shot(p, "wheel-alpha-mainkey"); await shot(win, "wells-active0")
         // Drag on the wheel, then hold a slider knob.
         if let wheel = find(p.contentView!, "WheelView").first {
             let c = wheel.convert(NSPoint(x: wheel.bounds.midX, y: wheel.bounds.midY), to: nil)
@@ -143,6 +157,12 @@ func save(_ i: CGImage, _ name: String) {
             mouse(.leftMouseUp, NSPoint(x: c.x + 50, y: c.y + 40), p); await wait(400)
         }
         let sl = find(p.contentView!, "NSColorSlider")
+        for (i, x) in p.toolbar!.items.enumerated() { if let im = x.image { var q = CGRect(x: 0, y: 0, width: im.size.width * 4, height: im.size.height * 4); log("tab \(i) \(im.size)"); if let g = im.cgImage(forProposedRect: &q, context: nil, hints: nil) { save(g, "4x-tab\(i)") } } }
+        p.color = NSColor(srgbRed: 0.25, green: 0.55, blue: 0.80, alpha: 0.6); await wait(400)
+        for (i, x) in sl.enumerated() { var t = ""; layers(x.layer!, 0, &t); log("slider layers \(i)\n\(t)"); big(x, "slider\(i)") }
+        if let x = find(p.contentView!, "WheelView").first { big(x, "wheel") }
+        if let x = find(p.contentView!, "PanelColorWell").first { big(x, "panelwell") }
+        big(w[0], "well-active")
         log("sliders \(sl.map { "\($0.frame) \($0.convert($0.bounds, to: nil))" })")
         for (i, s) in sl.enumerated() where i < 2 {
             let f = s.convert(s.bounds, to: nil)
@@ -179,7 +199,7 @@ func save(_ i: CGImage, _ name: String) {
         p.mode = .wheel; await wait(700); await click(w[0])
         // Resizing.
         let old = p.frame
-        p.setFrame(NSRect(x: 480, y: old.maxY - 600, width: 400, height: 600), display: true); await wait(500)
+        p.setFrame(NSRect(x: 660, y: old.maxY - 600, width: 340, height: 600), display: true); await wait(500)
         await shot(p, "wheel-large"); log("large \(p.frame)")
         p.setFrame(old, display: true); await wait(400)
         // Inactive app: natural, then kept visible.
