@@ -7,7 +7,7 @@ import SwiftUI
 
 final class Lines { var all: [String] = [] }
 let log = Lines()
-func w(_ s: String) { log.all.append(s) }
+func w(_ s: String) { log.all.append(s); print(s); fflush(stdout) }
 
 struct Dump: TextRenderer {
     func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
@@ -29,8 +29,8 @@ struct FontInfo: View {
     var body: some View {
         let r = font.resolve(in: context)
         let f = r.ctFont
-        w(String(format: "font %@: %@ size %.2f italic %d weight %.3f asc %.4f desc %.4f lead %.4f uPos %.4f uThick %.4f xH %.4f capH %.4f slant %.3f",
-            name, CTFontCopyPostScriptName(f) as String, CTFontGetSize(f), r.isItalic ? 1 : 0, r.weight.value,
+        w(String(format: "font %@: %@ size %.2f italic %d asc %.4f desc %.4f lead %.4f uPos %.4f uThick %.4f xH %.4f capH %.4f slant %.3f",
+            name, CTFontCopyPostScriptName(f) as String, CTFontGetSize(f), r.isItalic ? 1 : 0,
             CTFontGetAscent(f), CTFontGetDescent(f), CTFontGetLeading(f), CTFontGetUnderlinePosition(f),
             CTFontGetUnderlineThickness(f), CTFontGetXHeight(f), CTFontGetCapHeight(f), CTFontGetSlantAngle(f)))
         w("    variation \(String(describing: CTFontCopyVariation(f))) url \(String(describing: CTFontCopyAttribute(f, kCTFontURLAttribute)))")
@@ -55,9 +55,9 @@ let pangram = "The quick brown fox jumps, 0123456789"
 let big = Font.system(size: 26)
 
 @main struct Probe {
-    @MainActor static func image(_ name: String, _ view: some View, column: Double?, out: URL) {
+    @MainActor static func image(_ name: String, _ view: some View, column: Double?, scale: Double = 16, out: URL) {
         let renderer = ImageRenderer(content: view.background(.white))
-        renderer.scale = 16
+        renderer.scale = scale
         guard let image = renderer.cgImage else { w("  no image"); return }
         let rep = NSBitmapImageRep(cgImage: image)
         try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent(name + ".png"))
@@ -68,7 +68,7 @@ let big = Font.system(size: 26)
         var text = "  rows"
         while row < rep.pixelsHigh {
             if let c = rep.colorAt(x: x, y: row)?.usingColorSpace(.sRGB), c.redComponent + c.greenComponent + c.blueComponent < 2.97 {
-                text += String(format: " %.4f:%.2f,%.2f,%.2f", Double(row) / 16, c.redComponent, c.greenComponent, c.blueComponent)
+                text += String(format: " %.4f:%.2f,%.2f,%.2f", Double(row) / scale, c.redComponent, c.greenComponent, c.blueComponent)
             }
             row += 1
         }
@@ -117,6 +117,21 @@ let big = Font.system(size: 26)
         text("strike-wrap", Text(a("one two three four five six", strike: .single)), column: nil, out: out)
         text("strike-run-blue", Text(a("ab ") + a(gap, strike: .init(color: .blue))), out: out)
         text("strike-italic-run", Text(a("Body ") + a("italic", .body.italic()) + a(" xgH")), column: nil, out: out)
+        // At screen scales: the lines' pixels, and with the baseline between pixels.
+        let shifts: [Double] = [0, 0.25, 0.5]
+        for scale in [1.0, 2.0] {
+            for (n, f) in strikes {
+                for shift in shifts {
+                    let t = Text(gap).font(f)
+                    let id = "\(n)-at\(Int(scale))x-shift\(Int(shift * 100))"
+                    w("pixels strike-" + id)
+                    image("px-strike-" + id, t.strikethrough().foregroundStyle(.black).padding(.top, shift), column: 0.5, scale: scale, out: out)
+                    w("pixels underline-" + id)
+                    image("px-underline-" + id, t.underline().foregroundStyle(.black).padding(.top, shift), column: 0.5, scale: scale, out: out)
+                }
+            }
+            image("px-descenders-at\(Int(scale))x", Text("gjpqy (Qx)").font(big).underline().foregroundStyle(.black), column: nil, scale: scale, out: out)
+        }
         // The modifiers' scope.
         for (n, v) in [
             ("view italic, font inside", AnyView(HStack { Text(pangram).font(.body) }.italic())),
