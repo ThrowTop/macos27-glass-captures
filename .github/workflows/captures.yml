@@ -1,37 +1,27 @@
-name: macOS 27 glass captures
+name: attributed text runs probe
 
 on:
   workflow_dispatch:
-    inputs:
-      scenarios:
-        description: "Comma-separated scenario IDs, smoke, or all"
-        required: false
-        default: all
+
+permissions:
+  contents: read
 
 jobs:
   capture:
     runs-on: xcode-27
-    timeout-minutes: 180
-    permissions:
-      contents: read
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
-      - name: Environment
+      - name: Build and run
+        shell: bash
         run: |
-          sw_vers
-          uname -a
-          xcodebuild -version
-      - name: Build
-        run: swift build -c release > build.log 2>&1 || { cat build.log; exit 1; }
-      - name: Capture
-        run: bash scripts/run-captures.sh '${{ inputs.scenarios }}'
-      - name: Upload results
+          set -euo pipefail
+          mkdir -p out
+          sw_vers > out/environment.txt
+          swiftc -parse-as-library Sources/TextRuns/main.swift -o "$RUNNER_TEMP/TextRuns" 2>&1 | tee out/build.log
+          "$RUNNER_TEMP/TextRuns" "$PWD/out" 2>&1 | tee out/run.log
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: macos27-captures
-          path: |
-            out/
-            build.log
-          if-no-files-found: warn
-          retention-days: 30
+          name: text-runs
+          path: out
