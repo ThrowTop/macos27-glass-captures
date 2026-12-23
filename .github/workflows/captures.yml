@@ -1,4 +1,4 @@
-name: attributed text runs probe
+name: field content margins probe
 
 on:
   workflow_dispatch:
@@ -18,10 +18,10 @@ jobs:
           set -euo pipefail
           mkdir -p out
           sw_vers > out/environment.txt
-          swiftc -parse-as-library Sources/TextRuns/main.swift -o "$RUNNER_TEMP/TextRuns" 2>&1 | tee out/build.log
-          "$RUNNER_TEMP/TextRuns" "$PWD/out" 2>&1 | tee out/run.log
+          swiftc -parse-as-library Sources/FieldMargins/main.swift -o "$RUNNER_TEMP/FieldMargins" 2>&1 | tee out/build.log
+          "$RUNNER_TEMP/FieldMargins" "$PWD/out" 2>&1 | tee out/run.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: text-runs
+          name: field-margins
           path: out
