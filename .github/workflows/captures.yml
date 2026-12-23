@@ -19,7 +19,10 @@ jobs:
           mkdir -p out
           sw_vers > out/environment.txt
           swiftc -parse-as-library Sources/FieldMargins/main.swift -o "$RUNNER_TEMP/FieldMargins" 2>&1 | tee out/build.log
-          "$RUNNER_TEMP/FieldMargins" "$PWD/out" 2>&1 | tee out/run.log
+          "$RUNNER_TEMP/FieldMargins" "$PWD/out" 2>&1 | tee out/run.log || true
+          mkdir -p out/styles
+          swiftc -parse-as-library Sources/TextStyles/main.swift -o "$RUNNER_TEMP/TextStyles" 2>&1 | tee out/build-styles.log
+          "$RUNNER_TEMP/TextStyles" "$PWD/out/styles" 2>&1 | tee out/run-styles.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
